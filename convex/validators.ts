@@ -109,9 +109,12 @@ export const importEntryValidator = v.object({
   message: v.union(v.string(), v.null()),
 });
 
+// xUserId lets a sync batch resolve users by id in one X call and follow
+// renamed handles. Null for profiles that have never synced.
 export const syncTargetValidator = v.object({
   profileId: v.id("profiles"),
   handle: v.string(),
+  xUserId: v.union(v.string(), v.null()),
 });
 
 export const syncResultValidator = v.object({

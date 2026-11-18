@@ -13,7 +13,7 @@ import {
 import { isAdminViewer, requireAdmin } from "./authz";
 import { fetchXListPreview, requireAdminAction } from "./imports";
 import { normalizeHandle, upsertImportedProfile } from "./profiles";
-import { importEntryValidator } from "./validators";
+import { importEntryValidator, syncTargetValidator } from "./validators";
 
 // Admin-defined custom groups. Each visible group with at least one active
 // member renders as an extra pill on the public leaderboard.
@@ -235,7 +235,7 @@ export const listSyncTargets = internalQuery({
   returns: v.union(
     v.object({
       name: v.string(),
-      targets: v.array(v.object({ profileId: v.id("profiles"), handle: v.string() })),
+      targets: v.array(syncTargetValidator),
     }),
     v.null(),
   ),
@@ -250,7 +250,11 @@ export const listSyncTargets = internalQuery({
     for (const membership of memberships) {
       const profile = await ctx.db.get("profiles", membership.profileId);
       if (profile && profile.active && profile.legendAt === undefined) {
-        targets.push({ profileId: profile._id, handle: profile.handle });
+        targets.push({
+          profileId: profile._id,
+          handle: profile.handle,
+          xUserId: profile.xUserId,
+        });
       }
     }
     return { name: group.name, targets };

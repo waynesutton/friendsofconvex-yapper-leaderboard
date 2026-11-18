@@ -7,6 +7,7 @@ import { api } from "../../convex/_generated/api";
 import { DEFAULT_BRANDING } from "../../convex/brandingDefaults";
 import { formatAsOf } from "../../convex/ogArt";
 import { formatDayLabel } from "../../convex/rankingDays";
+import { WEEKLY_EMPTY_COPY, weeklyHeaderCopy } from "../lib/scheduleCopy";
 import { copyText, openXIntent, shareLink, weeklyPostText } from "../lib/weeklyShare";
 import { FilterDropdown, type FilterDropdownOption } from "./FilterDropdown";
 
@@ -20,6 +21,7 @@ export function WeeklyBoards() {
   const [searchParams, setSearchParams] = useSearchParams();
   const weeks = useQuery(api.weeklyTops.listWeeks, {});
   const branding = useQuery(api.siteSettings.getSiteBranding, {}) ?? DEFAULT_BRANDING;
+  const schedule = useQuery(api.xAutomation.getSchedule, {});
   const requestedWeek = searchParams.get("week");
   const focusBoard = searchParams.get("board");
   // An unknown or missing ?week= falls back to the newest week.
@@ -87,10 +89,7 @@ export function WeeklyBoards() {
               : "Every board's top 10, every Friday."}
           </h1>
         </div>
-        <p>
-          Each board&apos;s top 10 over the last 7 days, frozen every Friday after the 8:17 AM
-          Pacific refresh. Weeks stay here after the daily rankings roll off.
-        </p>
+        {schedule ? <p>{weeklyHeaderCopy(schedule.boardSync)}</p> : null}
       </header>
 
       {weeks === undefined ? (
@@ -99,11 +98,11 @@ export function WeeklyBoards() {
         <div className="weekly-state weekly-empty">
           <strong>No weekly top 10 yet.</strong>
           <span>
-            The first one is saved Friday after the morning refresh. The{" "}
+            {WEEKLY_EMPTY_COPY.before}
             <Link className="text-link" to="/">
-              live board
-            </Link>{" "}
-            is always current.
+              {WEEKLY_EMPTY_COPY.link}
+            </Link>
+            {WEEKLY_EMPTY_COPY.after}
           </span>
         </div>
       ) : (

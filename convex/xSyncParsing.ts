@@ -40,6 +40,33 @@ export function isSpendCapError(message: string | null | undefined): boolean {
   return typeof message === "string" && SPEND_CAP_PATTERN.test(message);
 }
 
+// Thrown by xApi.requestX when a 429 window is too far out to wait for.
+// Every later call would hit the same wall, so a pass halts and retries
+// after the 15 minute window instead of failing profile after profile.
+export const RATE_LIMIT_PATTERN = /rate limit/i;
+
+export function isRateLimitError(message: string | null | undefined): boolean {
+  return typeof message === "string" && RATE_LIMIT_PATTERN.test(message);
+}
+
+// Errors that stop a whole pass: retrying the next profile cannot succeed.
+export function isHaltError(message: string | null | undefined): boolean {
+  return isSpendCapError(message) || isRateLimitError(message);
+}
+
+// Cuts text to at most `limit` characters without splitting an emoji or any
+// other character outside the Basic Multilingual Plane. A plain slice can
+// leave a lone UTF-16 surrogate, which Convex rejects as invalid JSON.
+export function truncateText(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  let result = "";
+  for (const char of text) {
+    if (result.length + char.length > limit) break;
+    result += char;
+  }
+  return result;
+}
+
 // Only reposts are dropped from the board. Replies count as posts, matching
 // the posts number people see in their own X analytics. X's
 // `exclude=retweets` query parameter is not trusted alone because `exclude`

@@ -53,3 +53,12 @@ Two rules that came out of it:
 Also: whenever UI copy repeats a schedule, treat it as a duplicate of the cron
 string and check both. The hero said 08:00 UTC while the cron ran at 15:17 UTC.
 
+## 2026-11-18 weekly X sync and usage savings
+
+1. `text.slice(0, n)` counts UTF-16 units, so it can split an emoji and leave a
+   lone surrogate that Convex rejects as invalid JSON. Cut user text by code
+   point (`truncateText`), never by `slice`.
+2. When a schedule needs to change at runtime or follow a local time zone, keep
+   the cron as a cheap hourly tick and store the schedule in a table. The tick
+   decides, and the UI reads the same module, so copy and cron cannot drift.
+

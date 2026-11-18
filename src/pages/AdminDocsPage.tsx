@@ -50,6 +50,19 @@ export function AdminDocsPage() {
                 goes blank.
               </p>
               <p>
+                Refresh schedule controls automatic X reads. Weekly, the
+                default, runs one full pass every Friday at 2:00 PM Pacific,
+                right before the weekly top 10 is saved. Daily runs at 8:00 AM
+                Pacific and reads about seven times as much from X. Paused
+                runs nothing on its own. Each option shows a rough list price
+                from the current roster, and the public site describes
+                whichever schedule is active. Refresh all boards runs one pass
+                now for Yappers, Convex mentions, and every group, and asks
+                you to confirm with the cost first. Group Rescan is the cheap
+                way to refresh just one group. Approving a join request syncs
+                that one person right away.
+              </p>
+              <p>
                 Post on X and Share freeze the top 5 of whatever tab is open
                 (Yappers, Convex mentions, a group, or Legends) into a short
                 /b/ link. The X card for that link is a rendered image of
@@ -91,11 +104,12 @@ export function AdminDocsPage() {
                 queue for good, and the Dismissed tab has Restore.
               </p>
               <p>
-                Automatic scans run every 6 hours by default. Pick every hour or
-                every 4 hours under Scan every, or uncheck Scan X for new
-                mentions to stop every X read for the queue; the queue and its
-                actions keep working while it is off. Each scan only reads posts
-                written since the last one, and Scan now runs one on demand. X only returns the 800
+                Automatic scans are paused by default. Check Scan X for new
+                mentions to turn them on, then pick every hour, every 4 hours,
+                or every 6 hours under Scan every. The queue and its actions
+                keep working while scans are paused, and Scan now runs one on
+                demand either way. Each scan only reads posts written since the
+                last one. X only returns the 800
                 most recent mentions, so on a fresh deployment the first scan
                 may cover less than 30 days; counts fill in as later scans
                 build history. A daily job drops people whose mentions aged out
@@ -139,8 +153,8 @@ export function AdminDocsPage() {
               </p>
               <p>
                 <Link className="text-link" to="/admin/weekly">/admin/weekly</Link>{" "}
-                holds the weekly top 10. Every Friday, after the morning
-                refresh saves the day&apos;s rankings, each public board gets a
+                holds the weekly top 10. Every Friday, after that day&apos;s full
+                refresh saves the rankings, each public board gets a
                 top 10 snapshot on a two column card, listed on the public{" "}
                 <Link className="text-link" to="/weekly">/weekly</Link> page.
                 A saved day already covers the 7 days before it, so you can

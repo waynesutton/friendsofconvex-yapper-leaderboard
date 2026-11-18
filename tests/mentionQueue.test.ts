@@ -278,12 +278,12 @@ test("isScanDue honors the interval with a small grace for cron drift", () => {
   expect(isScanDue(last, 4, last + 3 * hour)).toBe(false);
 });
 
-test("settings default to on every 6 hours and save for admins only", async () => {
+test("settings default to paused every 6 hours and save for admins only", async () => {
   const t = convexTest(schema, modules);
   const admin = await asAdmin(t);
 
   const before = await admin.query(api.mentionQueue.getScanStatus, {});
-  expect(before.enabled).toBe(true);
+  expect(before.enabled).toBe(false);
   expect(before.intervalHours).toBe(6);
 
   await admin.mutation(api.mentionQueue.setScanSettings, {
@@ -292,6 +292,8 @@ test("settings default to on every 6 hours and save for admins only", async () =
   });
   const after = await admin.query(api.mentionQueue.getScanStatus, {});
   expect(after.intervalHours).toBe(1);
+  expect(after.enabled).toBe(true);
+  expect((await admin.query(api.xAutomation.getSettings, {})).mentionScan).toBe(true);
 
   await expect(
     t.mutation(api.mentionQueue.setScanSettings, { enabled: false, intervalHours: 6 }),
@@ -301,6 +303,12 @@ test("settings default to on every 6 hours and save for admins only", async () =
 test("scheduled scans skip X when the feature is off or not due", async () => {
   const t = convexTest(schema, modules);
   const admin = await asAdmin(t);
+  const previousToken = process.env.X_BEARER_TOKEN;
+  delete process.env.X_BEARER_TOKEN;
+
+  // Fresh deploy: no settings saved, so automatic scans are paused.
+  const fresh = await t.action(internal.mentionQueue.scanScheduled, {});
+  expect(fresh.status).toBe("disabled");
 
   await admin.mutation(api.mentionQueue.setScanSettings, {
     enabled: false,
@@ -308,8 +316,10 @@ test("scheduled scans skip X when the feature is off or not due", async () => {
   });
   const off = await t.action(internal.mentionQueue.scanScheduled, {});
   expect(off.status).toBe("disabled");
+  // Scan now still runs while paused; with no X key it stops at that check.
   const manual = await admin.action(api.mentionQueue.scanNow, {});
-  expect(manual.status).toBe("disabled");
+  expect(manual.status).toBe("missing_key");
+  if (previousToken !== undefined) process.env.X_BEARER_TOKEN = previousToken;
 
   await admin.mutation(api.mentionQueue.setScanSettings, {
     enabled: true,

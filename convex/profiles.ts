@@ -905,6 +905,13 @@ export const reviewMembership = mutation({
       reviewedAt: Date.now(),
       updatedAt: Date.now(),
     });
+    // One profile sync, so an approved friend shows real numbers right away
+    // instead of waiting for the next scheduled refresh.
+    if (args.decision === "approved") {
+      await ctx.scheduler.runAfter(0, internal.xSync.refreshOneInternal, {
+        profileId: args.profileId,
+      });
+    }
     return null;
   },
 });
@@ -1055,7 +1062,7 @@ export const getForSync = internalQuery({
   handler: async (ctx, args) => {
     const profile = await ctx.db.get("profiles", args.profileId);
     if (!profile || !profile.active) return null;
-    return { profileId: profile._id, handle: profile.handle };
+    return { profileId: profile._id, handle: profile.handle, xUserId: profile.xUserId };
   },
 });
 
@@ -1082,6 +1089,7 @@ export const listForSync = internalQuery({
       targets: page.page.map((profile) => ({
         profileId: profile._id,
         handle: profile.handle,
+        xUserId: profile.xUserId,
       })),
       continueCursor: page.continueCursor,
       isDone: page.isDone,

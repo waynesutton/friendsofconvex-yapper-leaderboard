@@ -1,10 +1,39 @@
 import { describe, expect, test } from "vitest";
 import {
   buildConvexHaystack,
+  isHaltError,
+  isRateLimitError,
   isRepost,
   isSpendCapError,
   parsePostPage,
+  truncateText,
 } from "../convex/xSyncParsing";
+
+describe("truncateText", () => {
+  test("never leaves a lone surrogate at the cut", () => {
+    // 199 letters plus an emoji: a plain slice(0, 200) keeps half the emoji.
+    const text = `${"a".repeat(199)}\u{1F680} rocket`;
+    expect(text.slice(0, 200)).toMatch(/[\uD800-\uDBFF]$/);
+    const cut = truncateText(text, 200);
+    expect(cut).toBe("a".repeat(199));
+    expect(() => JSON.parse(JSON.stringify(cut))).not.toThrow();
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(cut)).toBe(false);
+  });
+
+  test("keeps short text and whole emoji that fit", () => {
+    expect(truncateText("hi \u{1F680}", 200)).toBe("hi \u{1F680}");
+    expect(truncateText(`${"a".repeat(198)}\u{1F680}b`, 200)).toBe(`${"a".repeat(198)}\u{1F680}`);
+  });
+});
+
+describe("halt detection", () => {
+  test("rate limit and spend cap both halt a pass", () => {
+    expect(isRateLimitError("X rate limit reached. It resets at 13:32 UTC.")).toBe(true);
+    expect(isHaltError("X rate limit reached.")).toBe(true);
+    expect(isHaltError("Your monthly spend cap has been reached.")).toBe(true);
+    expect(isHaltError("X account not found.")).toBe(false);
+  });
+});
 
 describe("spend cap detection", () => {
   test("matches the X billing cycle cap message", () => {

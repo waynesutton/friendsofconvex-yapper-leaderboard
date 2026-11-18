@@ -15,6 +15,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../../convex/_generated/api";
 import { DEFAULT_BRANDING } from "../../convex/brandingDefaults";
 import { formatDayLabel, isFriday } from "../../convex/rankingDays";
+import { boardSyncTimeLabel } from "../../convex/syncSchedule";
 import { copyText, openXIntent, shareLink, weeklyPostText } from "../lib/weeklyShare";
 import { FilterDropdown, type FilterDropdownOption } from "./FilterDropdown";
 
@@ -29,6 +30,9 @@ export function WeeklyAdminPanel() {
   const days = useQuery(api.weeklyTops.listCapturableDays, {});
   const branding = useQuery(api.siteSettings.getSiteBranding, {}) ?? DEFAULT_BRANDING;
   const captureWeekNow = useMutation(api.weeklyTops.captureWeekNow);
+  // Friday's automatic refresh time for the active schedule; null when paused.
+  const schedule = useQuery(api.xAutomation.getSchedule, {});
+  const fridayTime = schedule ? boardSyncTimeLabel(schedule.boardSync) : null;
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
@@ -121,8 +125,9 @@ export function WeeklyAdminPanel() {
           <p className="eyebrow">Weekly top 10</p>
           <h1>Every board&apos;s week, ready to post.</h1>
           <p>
-            Fridays save on their own after the morning refresh. Pick any saved day to capture a
-            week now: each saved ranking already covers the 7 days before it.
+            Fridays save on their own once that day&apos;s full refresh finishes
+            {fridayTime ? ` (${fridayTime})` : ""}. Pick any saved day to capture a week now: each
+            saved ranking already covers the 7 days before it.
           </p>
         </div>
       </section>

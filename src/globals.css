@@ -3694,9 +3694,12 @@ html[data-theme="convex"] .metric-info-trigger[aria-expanded="true"] {
 
 .editorial-hero > p:last-child {
   margin: 0;
+  max-width: 46ch;
   color: var(--caption-ink);
   font-size: 18px;
   line-height: 1.55;
+  /* Even line lengths, no one or two word last line. */
+  text-wrap: pretty;
 }
 
 .method-grid {
@@ -6634,6 +6637,12 @@ html[data-theme="convex"] .editorial-hero > p:last-child {
   color: rgba(255, 250, 240, 0.7);
 }
 
+/* The stripes' upper band runs across the right of the box at 109 to 140px
+   from the bottom, so the summary sits above the full 140px art plus 10px. */
+html[data-theme="convex"] .editorial-hero > p:last-child {
+  margin-bottom: calc(150px - clamp(30px, 5vw, 64px));
+}
+
 html[data-theme="convex"] .method-grid section {
   background: rgba(255, 250, 240, 0.42);
 }
@@ -6732,6 +6741,11 @@ html[data-theme="convex"] .site-footer .cursor-logomark {
   html[data-theme="convex"] .editorial-hero::after {
     height: 76px;
     opacity: 0.6;
+  }
+
+  /* 76px art plus 10px, minus the 28px box padding. */
+  html[data-theme="convex"] .editorial-hero > p:last-child {
+    margin-bottom: 58px;
   }
 }
 

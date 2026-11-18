@@ -32,6 +32,14 @@ import type { Id } from "../../convex/_generated/dataModel";
 import { BOARD_MAX } from "../../convex/boardLimits";
 import { DEFAULT_BRANDING } from "../../convex/brandingDefaults";
 import { formatDayLabel, isDayKey, pacificDay } from "../../convex/rankingDays";
+import {
+  BOARD_NOTICES,
+  boardKicker,
+  heroScheduleLine,
+  latestDayLabel,
+  nextRefreshLine,
+  refreshFailedNotice,
+} from "../lib/scheduleCopy";
 import { useScrollActiveIntoView } from "../lib/useScrollActiveIntoView";
 import { BoardSearch } from "./BoardSearch";
 import { FilterDropdown, type FilterDropdownOption } from "./FilterDropdown";
@@ -283,6 +291,8 @@ export function Leaderboard({ initialSearch = "" }: { initialSearch?: string }) 
   // Drives the board notice: missing key, X refusing requests, or first sync
   // pending. Cheap aggregate, no per person data.
   const syncHealth = useQuery(api.profiles.getSyncHealth, {});
+  // Refresh schedule mode only; drives every schedule sentence on the page.
+  const schedule = useQuery(api.xAutomation.getSchedule, {});
   const display = useQuery(api.boardSettings.getBoardDisplay, {}) ?? ALL_VISIBLE;
   const groups = useQuery(api.groups.listPublic, {});
   const branding = useQuery(api.siteSettings.getSiteBranding, {}) ?? BRANDING_FALLBACK;
@@ -393,20 +403,30 @@ export function Leaderboard({ initialSearch = "" }: { initialSearch?: string }) 
         ? groupProfiles
         : profiles;
 
-  // Saved daily rankings. Today is always the live board; ?day= opens a
-  // saved past day. Legends has no daily ranking, so it never takes a day.
-  const [todayKey] = useState(() => pacificDay(Date.now()));
+  // Saved rankings. The live board is the latest refresh; ?day= opens a
+  // saved earlier day. Legends has no saved ranking, so it never takes a day.
+  // The latest day is the Pacific day of the last full refresh (today before
+  // the first tracked pass), so a weekly board's Friday is not listed twice.
+  const [openedAt] = useState(() => Date.now());
+  const todayKey = pacificDay(openedAt);
+  // Schedule lines render nothing until the mode loads, so a wrong schedule
+  // never flashes.
+  const heroLine = schedule ? heroScheduleLine(schedule.boardSync) : null;
+  const nextLine = schedule ? nextRefreshLine(schedule.boardSync, openedAt) : null;
+  const latestDay =
+    syncHealth?.boardSyncedAt != null ? pacificDay(syncHealth.boardSyncedAt) : null;
+  const liveDayKey = latestDay ?? todayKey;
   const dayParam = searchParams.get("day");
   const requestedDay =
-    !legendsMode && dayParam !== null && isDayKey(dayParam) && dayParam < todayKey
+    !legendsMode && dayParam !== null && isDayKey(dayParam) && dayParam < liveDayKey
       ? dayParam
       : null;
   const savedDays = useQuery(
     api.boardRankings.listDays,
     legendsMode ? "skip" : { board: activeBoard },
   );
-  // Newest first. Today's saved copy is dropped, since today is live.
-  const pastDays = (savedDays ?? []).filter((entry) => entry.day < todayKey);
+  // Newest first. The live day's saved copy is dropped, since it is live.
+  const pastDays = (savedDays ?? []).filter((entry) => entry.day < liveDayKey);
   const savedRanking = useQuery(
     api.boardRankings.getRanking,
     requestedDay ? { board: activeBoard, day: requestedDay } : "skip",
@@ -416,7 +436,7 @@ export function Leaderboard({ initialSearch = "" }: { initialSearch?: string }) 
   const viewDay = requestedDay !== null && savedRanking !== null ? requestedDay : null;
   const pastMode = viewDay !== null;
   const missingDay = requestedDay !== null && savedRanking === null ? requestedDay : null;
-  const currentDay = viewDay ?? todayKey;
+  const currentDay = viewDay ?? liveDayKey;
   const olderDay = pastDays.find((entry) => entry.day < currentDay)?.day ?? null;
   const newerDays = pastDays.filter((entry) => entry.day > currentDay);
   // Next steps to the closest newer saved day, or back to today.
@@ -839,7 +859,7 @@ export function Leaderboard({ initialSearch = "" }: { initialSearch?: string }) 
           <span>{branding.communityName}</span>
           <div className="signal-meta">
             <span>{formatSyncTime(latestSync)}</span>
-            <span>Daily at 8:17 AM Pacific</span>
+            {heroLine ? <span>{heroLine}</span> : null}
           </div>
         </aside>
       </section>
@@ -855,11 +875,9 @@ export function Leaderboard({ initialSearch = "" }: { initialSearch?: string }) 
         <div className="board-toolbar">
           <div className="eyebrow board-kicker">
             {/* The label names the window so readers know the counts cover 7 days. */}
-            <span className="board-kicker-label">
-              {pastMode ? "Saved board" : "This week\u2019s board"} · Last 7 days
-            </span>
-            {/* Day navigator: today is live, the arrows step through the
-                saved daily rankings. Legends has no days. */}
+            <span className="board-kicker-label">{boardKicker(viewDay, latestDay)}</span>
+            {/* Day navigator: the latest refresh is live, the arrows step
+                through saved rankings. Legends has no days. */}
             {legendsMode ? null : (
               <div
                 className="board-day-nav"
@@ -871,7 +889,7 @@ export function Leaderboard({ initialSearch = "" }: { initialSearch?: string }) 
                   onKeyDown={handleDayKeyDown}
                   aria-label={
                     olderDay
-                      ? `Previous day's ranking, ${formatDayLabel(olderDay)}`
+                      ? `Previous saved ranking, ${formatDayLabel(olderDay)}`
                       : "No earlier saved ranking"
                   }
                   title={olderDay ? formatDayLabel(olderDay) : "No earlier saved ranking"}
@@ -880,18 +898,28 @@ export function Leaderboard({ initialSearch = "" }: { initialSearch?: string }) 
                   <CaretLeftIcon aria-hidden="true" />
                 </button>
                 <span className="board-day-label" aria-live="polite">
-                  {viewDay ? formatDayLabel(viewDay) : `Today · ${formatDayLabel(todayKey)}`}
+                  {viewDay
+                    ? formatDayLabel(viewDay)
+                    : latestDay
+                      ? latestDayLabel(latestDay)
+                      : `Today · ${formatDayLabel(todayKey)}`}
                 </span>
                 <button
                   type="button"
                   aria-label={
                     viewDay
                       ? newerDay
-                        ? `Next day's ranking, ${formatDayLabel(newerDay)}`
-                        : "Back to today's live board"
-                      : "Already on today"
+                        ? `Next saved ranking, ${formatDayLabel(newerDay)}`
+                        : "Back to the latest board"
+                      : "Already on the latest board"
                   }
-                  title={viewDay ? (newerDay ? formatDayLabel(newerDay) : "Today") : "Already on today"}
+                  title={
+                    viewDay
+                      ? newerDay
+                        ? formatDayLabel(newerDay)
+                        : "Latest"
+                      : "Already on the latest board"
+                  }
                   disabled={!viewDay}
                   onKeyDown={handleDayKeyDown}
                   onClick={() => goToDay(newerDay)}>
@@ -906,7 +934,9 @@ export function Leaderboard({ initialSearch = "" }: { initialSearch?: string }) 
                 Saved {formatPacificTime(savedRanking.dataAsOf)}
               </span>
             ) : (
-              <span className="board-sync-chip" title={formatSyncTime(latestSync)}>
+              <span
+                className="board-sync-chip"
+                title={[formatSyncTime(latestSync), nextLine].filter(Boolean).join("\n")}>
                 {relativeSyncTime(latestSync)}
               </span>
             )}
@@ -1009,14 +1039,15 @@ export function Leaderboard({ initialSearch = "" }: { initialSearch?: string }) 
                 : "."}
             </span>
             <button type="button" className="notice-action" onClick={() => goToDay(null)}>
-              Back to today
+              Back to latest
             </button>
           </div>
         ) : missingDay ? (
           <div className="data-notice data-notice--past" role="status">
             <span className="notice-mark" aria-hidden="true" />
             <span>
-              No saved ranking for {formatDayLabel(missingDay, true)} on this board. Showing today.
+              No saved ranking for {formatDayLabel(missingDay, true)} on this board. Showing the
+              latest board.
             </span>
             <button type="button" className="notice-action" onClick={() => goToDay(null)}>
               Dismiss
@@ -1031,15 +1062,15 @@ export function Leaderboard({ initialSearch = "" }: { initialSearch?: string }) 
             <div className="data-notice" role="status">
               <span className="notice-mark" aria-hidden="true" />
               {!syncHealth.xApiConfigured
-                ? "Handles are live in Convex. Add X_BEARER_TOKEN to the Convex deployment to replace “Awaiting X” with real seven day metrics."
+                ? BOARD_NOTICES.notConnected
                 : syncHealth.lastError
-                  ? `X is rejecting sync requests: ${syncHealth.lastError} Metrics fill in once X accepts requests again.`
-                  : "Handles are live in Convex. The first X sync has not run yet; metrics arrive after the daily refresh or an admin sync."}
+                  ? BOARD_NOTICES.firstRefreshFailed
+                  : BOARD_NOTICES.firstRefreshPending}
             </div>
           ) : syncHealth.haltedAt !== null || (syncHealth.syncedCount === 0 && syncHealth.lastError) ? (
             <div className="data-notice" role="status">
               <span className="notice-mark" aria-hidden="true" />
-              {`Showing the last synced numbers from ${formatSyncTime(latestSync)}. The latest X sync failed: ${syncHealth.haltedReason ?? syncHealth.lastError}${syncHealth.haltedAt !== null ? " The board retries every 2 hours." : ""}`}
+              {refreshFailedNotice(formatSyncTime(latestSync), syncHealth.haltedAt !== null)}
             </div>
           ) : null
         ) : null}
@@ -1047,16 +1078,14 @@ export function Leaderboard({ initialSearch = "" }: { initialSearch?: string }) 
         {hasUnscannedRows ? (
           <div className="data-notice" role="status">
             <span className="notice-mark" aria-hidden="true" />
-            Some rows predate the Convex mention scan. Run a rescan from the admin page to re-pull
-            posts and scan them for mentions.
+            {BOARD_NOTICES.unscannedRows}
           </div>
         ) : null}
 
         {impressionsFallback ? (
           <div className="data-notice" role="status">
             <span className="notice-mark" aria-hidden="true" />
-            This X API plan returns zero impressions, so the Convex ranking falls back to
-            engagement.
+            {BOARD_NOTICES.noImpressions}
           </div>
         ) : null}
 

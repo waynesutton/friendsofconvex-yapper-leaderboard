@@ -7,18 +7,18 @@ import {
   type ActionCtx,
   internalAction,
 } from "./_generated/server";
-import { HALT_RETRY_DELAY_MS, MAX_HALT_RETRIES } from "./syncRuns";
+import { HALT_RETRY_DELAY_MS, MAX_HALT_RETRIES, RATE_LIMIT_RETRY_DELAY_MS } from "./syncRuns";
 import { syncResultValidator } from "./validators";
+import { lookupUsers, requestX, X_API_ORIGIN, type XUser } from "./xApi";
 import {
-  isRecord,
-  isSpendCapError,
-  numberOrZero,
+  isHaltError,
+  isRateLimitError,
   parsePostPage,
-  stringOrNull,
+  truncateText,
 } from "./xSyncParsing";
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
-const X_API_ORIGIN = "https://api.x.com";
+const PROFILE_USER_FIELDS = "description,profile_image_url,public_metrics,protected";
 
 // Cap stored Convex posts at the sync per page fetch limit.
 const CONVEX_POST_STORE_LIMIT = 100;
@@ -34,7 +34,10 @@ const SYNC_DEADLINE_MS = 8 * 60 * 1000;
 type SyncTarget = {
   profileId: Id<"profiles">;
   handle: string;
+  xUserId: string | null;
 };
+
+type ResolvedUser = { user: XUser } | { error: string };
 
 type SyncResult = {
   status: "synced" | "missing_key" | "error";
@@ -42,15 +45,6 @@ type SyncResult = {
   impressions: number;
   postCount: number;
   message: string | null;
-};
-
-type XUser = {
-  id: string;
-  name: string;
-  username: string;
-  description: string | null;
-  profileImageUrl: string | null;
-  followerCount: number;
 };
 
 type StoredConvexPost = {
@@ -71,56 +65,43 @@ async function requireAdminAction(ctx: ActionCtx): Promise<void> {
   if (!isAdmin) throw new Error("This X account is not on the admin allowlist.");
 }
 
-function getXError(payload: unknown, fallback: string): string {
-  if (!isRecord(payload)) return fallback;
-  if (typeof payload.detail === "string") return payload.detail;
-  if (typeof payload.title === "string") return payload.title;
-  if (Array.isArray(payload.errors) && isRecord(payload.errors[0])) {
-    const firstError = payload.errors[0];
-    if (typeof firstError.detail === "string") return firstError.detail;
-    if (typeof firstError.message === "string") return firstError.message;
-    if (typeof firstError.title === "string") return firstError.title;
-  }
-  return fallback;
-}
+// Resolves up to 25 profiles with at most two X calls: by id for profiles
+// that synced before (this also follows renamed handles), then by username
+// for the rest and for any id X did not return. Throws on request level
+// errors such as a spend cap or rate limit, which halt the whole pass.
+async function resolveUsers(
+  token: string,
+  targets: Array<SyncTarget>,
+): Promise<Map<Id<"profiles">, ResolvedUser>> {
+  const resolved = new Map<Id<"profiles">, ResolvedUser>();
+  const ids = targets.flatMap((target) => (target.xUserId ? [target.xUserId] : []));
+  const byId = await lookupUsers(token, "ids", ids, PROFILE_USER_FIELDS);
+  const usersById = new Map(byId.users.map((user) => [user.id, user]));
 
-async function requestX(url: URL, token: string): Promise<unknown> {
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    throw new Error(getXError(payload, `X API request failed (${response.status}).`));
-  }
-  return payload;
-}
-
-function parseUser(payload: unknown): XUser {
-  if (!isRecord(payload) || !isRecord(payload.data)) {
-    throw new Error(getXError(payload, "X account not found."));
+  const needName: Array<SyncTarget> = [];
+  for (const target of targets) {
+    const user = target.xUserId ? usersById.get(target.xUserId) : undefined;
+    if (user) resolved.set(target.profileId, { user });
+    else needName.push(target);
   }
 
-  const data = payload.data;
-  if (
-    typeof data.id !== "string" ||
-    typeof data.name !== "string" ||
-    typeof data.username !== "string"
-  ) {
-    throw new Error("X returned an incomplete profile response.");
+  const byName = await lookupUsers(
+    token,
+    "usernames",
+    needName.map((target) => target.handle),
+    PROFILE_USER_FIELDS,
+  );
+  const usersByName = new Map(byName.users.map((user) => [user.username.toLowerCase(), user]));
+  for (const target of needName) {
+    const key = target.handle.toLowerCase();
+    const user = usersByName.get(key);
+    const error =
+      byName.errors.get(key) ??
+      (target.xUserId ? byId.errors.get(target.xUserId) : undefined) ??
+      "X account not found.";
+    resolved.set(target.profileId, user ? { user } : { error });
   }
-
-  const publicMetrics = isRecord(data.public_metrics)
-    ? data.public_metrics
-    : {};
-
-  return {
-    id: data.id,
-    name: data.name,
-    username: data.username,
-    description: stringOrNull(data.description),
-    profileImageUrl: stringOrNull(data.profile_image_url),
-    followerCount: numberOrZero(publicMetrics.followers_count),
-  };
+  return resolved;
 }
 
 function startOfUtcDay(timestamp: number): number {
@@ -128,9 +109,13 @@ function startOfUtcDay(timestamp: number): number {
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
 }
 
+// `preset` is the user from a batch lookup. Without it (single refresh, or a
+// batch lookup that failed for a non halting reason) the profile looks
+// itself up.
 async function syncProfile(
   ctx: ActionCtx,
   target: SyncTarget,
+  preset?: ResolvedUser,
 ): Promise<SyncResult> {
   const token = process.env.X_BEARER_TOKEN;
   if (!token) {
@@ -150,15 +135,11 @@ async function syncProfile(
   }
 
   try {
-    const userUrl = new URL(
-      `/2/users/by/username/${encodeURIComponent(target.handle)}`,
-      X_API_ORIGIN,
-    );
-    userUrl.searchParams.set(
-      "user.fields",
-      "description,profile_image_url,public_metrics,protected",
-    );
-    const user = parseUser(await requestX(userUrl, token));
+    const resolved = preset ?? (await resolveUsers(token, [target])).get(target.profileId);
+    if (!resolved || "error" in resolved) {
+      throw new Error(resolved?.error ?? "X account not found.");
+    }
+    const user = resolved.user;
 
     const windowEnd = Date.now();
     const windowStart = windowEnd - SEVEN_DAYS_MS;
@@ -205,7 +186,7 @@ async function syncProfile(
             convexPosts.push({
               postId: post.id,
               url: `https://x.com/${user.username}/status/${post.id}`,
-              text: post.text.slice(0, CONVEX_POST_TEXT_LIMIT),
+              text: truncateText(post.text, CONVEX_POST_TEXT_LIMIT),
               postedAt: post.createdAt,
               impressions: post.impressionCount,
               engagements: post.engagementCount,
@@ -283,12 +264,49 @@ type SyncBatchOutcome = {
   haltCursor: string | null;
 };
 
+// Syncs one batch: a single user lookup for the whole batch, then each
+// profile's posts in turn. Returns the halt reason when X refuses for the
+// whole app (spend cap or rate limit), since every later call would fail the
+// same way and each one still costs a request.
+async function syncChunk(
+  ctx: ActionCtx,
+  chunk: Array<SyncTarget>,
+  totals: RefreshTotals,
+): Promise<string | null> {
+  const token = process.env.X_BEARER_TOKEN;
+  let resolved: Map<Id<"profiles">, ResolvedUser> | null = null;
+  if (token && chunk.length > 0) {
+    try {
+      resolved = await resolveUsers(token, chunk);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "X user lookup failed.";
+      if (isHaltError(message)) {
+        console.warn(`X sync halted at @${chunk[0].handle}: ${message}`);
+        return message;
+      }
+      // Anything else (a bad handle in the batch, a network blip): each
+      // profile looks itself up instead.
+    }
+  }
+  for (const target of chunk) {
+    const result = await syncProfile(ctx, target, resolved?.get(target.profileId));
+    totals.processed += 1;
+    if (result.status === "synced") totals.synced += 1;
+    else totals.failed += 1;
+    if (result.status === "error" && isHaltError(result.message)) {
+      console.warn(
+        `X sync halted at @${target.handle}: ${result.message} Remaining profiles keep their last synced metrics.`,
+      );
+      return result.message;
+    }
+  }
+  return null;
+}
+
 // Drains listForSync pages from the given cursor. Sequential requests keep
 // the integration comfortably below X rate limits. Stops early when the
 // action deadline nears so the caller can schedule a continuation instead of
 // timing out; every active profile still gets exactly one attempt per run.
-// Also stops at the first spend cap error, since every later call would fail
-// the same way and each one still costs a request.
 async function syncBatchesFrom(
   ctx: ActionCtx,
   startCursor: string | null,
@@ -301,17 +319,9 @@ async function syncBatchesFrom(
       cursor,
       numItems: SYNC_BATCH_SIZE,
     });
-    for (const target of page.targets) {
-      const result = await syncProfile(ctx, target);
-      totals.processed += 1;
-      if (result.status === "synced") totals.synced += 1;
-      else totals.failed += 1;
-      if (result.status === "error" && isSpendCapError(result.message)) {
-        console.warn(
-          `X sync halted at @${target.handle}: ${result.message} Remaining profiles keep their last synced metrics.`,
-        );
-        return { nextCursor: null, haltedReason: result.message, haltCursor: cursor };
-      }
+    const haltedReason = await syncChunk(ctx, page.targets, totals);
+    if (haltedReason !== null) {
+      return { nextCursor: null, haltedReason, haltCursor: cursor };
     }
     if (page.isDone) return { nextCursor: null, haltedReason: null, haltCursor: null };
     cursor = page.continueCursor;
@@ -335,12 +345,15 @@ async function settleFullPass(
       reason: outcome.haltedReason,
     });
     if (retry) {
-      await ctx.scheduler.runAfter(HALT_RETRY_DELAY_MS, internal.xSync.refreshAllContinuation, {
-        cursor: outcome.haltCursor,
-        runStartedAt,
-        ...totals,
-      });
-      console.warn(`refreshAll halt retry ${retryCount} of ${MAX_HALT_RETRIES} scheduled in 2 hours.`);
+      const rateLimited = isRateLimitError(outcome.haltedReason);
+      await ctx.scheduler.runAfter(
+        rateLimited ? RATE_LIMIT_RETRY_DELAY_MS : HALT_RETRY_DELAY_MS,
+        internal.xSync.refreshAllContinuation,
+        { cursor: outcome.haltCursor, runStartedAt, ...totals },
+      );
+      console.warn(
+        `refreshAll halt retry ${retryCount} of ${MAX_HALT_RETRIES} scheduled in ${rateLimited ? "16 minutes" : "2 hours"}.`,
+      );
     }
     return retry;
   }
@@ -400,17 +413,16 @@ async function syncTargetList(
   totals: RefreshTotals,
 ): Promise<{ remaining: Array<SyncTarget>; haltedReason: string | null }> {
   const startedAt = Date.now();
-  for (let index = 0; index < targets.length; index += 1) {
+  for (let index = 0; index < targets.length; index += SYNC_BATCH_SIZE) {
     if (Date.now() - startedAt > SYNC_DEADLINE_MS) {
       return { remaining: targets.slice(index), haltedReason: null };
     }
-    const result = await syncProfile(ctx, targets[index]);
-    totals.processed += 1;
-    if (result.status === "synced") totals.synced += 1;
-    else totals.failed += 1;
-    if (result.status === "error" && isSpendCapError(result.message)) {
-      return { remaining: [], haltedReason: result.message };
-    }
+    const haltedReason = await syncChunk(
+      ctx,
+      targets.slice(index, index + SYNC_BATCH_SIZE),
+      totals,
+    );
+    if (haltedReason !== null) return { remaining: [], haltedReason };
   }
   return { remaining: [], haltedReason: null };
 }
@@ -438,7 +450,8 @@ export const refreshOne = action({
 });
 
 // Backend-only single profile sync, scheduled after the mention queue adds
-// someone so their metrics fill in without waiting for the daily cron.
+// someone or a join request is approved, so their metrics fill in without
+// waiting for the next scheduled refresh.
 export const refreshOneInternal = internalAction({
   args: { profileId: v.id("profiles") },
   returns: v.null(),

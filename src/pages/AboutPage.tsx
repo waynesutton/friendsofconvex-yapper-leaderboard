@@ -1,8 +1,15 @@
+import { useQuery } from "convex/react";
 import { Link } from "react-router-dom";
+import { api } from "../../convex/_generated/api";
+import { aboutFreshCopy, aboutWeeklyCopy } from "../lib/scheduleCopy";
 import { usePageTitle } from "../lib/usePageTitle";
 
 export function AboutPage() {
   usePageTitle("About");
+  // Sections 04 and 08 describe the live refresh schedule.
+  const schedule = useQuery(api.xAutomation.getSchedule, {});
+  const fresh = schedule ? aboutFreshCopy(schedule.boardSync) : null;
+  const weekly = schedule ? aboutWeeklyCopy(schedule.boardSync) : null;
   return (
     <div className="editorial-page">
       <header className="editorial-hero">
@@ -57,28 +64,29 @@ export function AboutPage() {
         <section>
           <span className="method-number">04</span>
           <h2>Convex keeps it fresh</h2>
-          <p>
-            Convex refreshes the board once a day at 8:17 AM Pacific, so a number can be up to a
-            day behind live X counts, and everyone gets a new shot at moving up after the next good
-            yap. Every active profile is refreshed in the same run, in join order, no matter how
-            big the board gets. The seven day window is measured from that run. That run is a{" "}
-            <a
-              className="text-link"
-              href="https://docs.convex.dev/scheduling/cron-jobs"
-              target="_blank"
-              rel="noreferrer noopener">
-              Convex cron job
-            </a>
-            . After each run the board saves that day&apos;s ranking and keeps the last 7 days, so
-            the arrows next to the date show where everyone stood earlier in the week.
-          </p>
+          {/* Follows the live refresh schedule; renders once the mode loads. */}
+          {fresh ? (
+            <p>
+              {fresh.before}
+              {fresh.link ? (
+                <a
+                  className="text-link"
+                  href="https://docs.convex.dev/scheduling/cron-jobs"
+                  target="_blank"
+                  rel="noreferrer noopener">
+                  {fresh.link}
+                </a>
+              ) : null}
+              {fresh.after}
+            </p>
+          ) : null}
         </section>
         <section>
           <span className="method-number">05</span>
           <h2>Want to join?</h2>
           <p>
-            Sign in with X, ask to join, and an admin will review your request. Approved friends
-            show up on the next board refresh.
+            Sign in with X and ask to join. Requests are reviewed, and approved friends show up on
+            the board right away.
           </p>
         </section>
         <section>
@@ -107,9 +115,9 @@ export function AboutPage() {
           </p>
           <p>
             <strong>Groups.</strong> A group board shows only the people in that group, ranked with
-            the same rules as the Yappers board. The numbers come from the same daily sync, so your
+            the same rules as the Yappers board. The numbers come from the same refresh, so your
             engagement matches on every board you appear on. Only your rank changes, since it
-            counts from 01 inside each group. An admin can mute someone in one group. That person
+            counts from 01 inside each group. A person can be muted in one group. That person
             stays listed under a divider with no rank, everyone below moves up a spot, and their
             rank on every other board stays put. Legends leave every ranking and only show up in a
             group when you search for them.
@@ -118,16 +126,15 @@ export function AboutPage() {
         <section className="method-wide">
           <span className="method-number">08</span>
           <h2>The weekly top 10</h2>
-          <p>
-            Every Friday, after the morning refresh, each board&apos;s top 10 for the week is saved
-            on the{" "}
-            <Link className="text-link" to="/weekly">
-              weekly page
-            </Link>
-            . It is the same ranking the board showed that morning, so it covers the seven days
-            before the refresh. Weeks stay up after the daily rankings roll off, and each board
-            gets its own card to share on X.
-          </p>
+          {weekly ? (
+            <p>
+              {weekly.before}
+              <Link className="text-link" to="/weekly">
+                {weekly.link}
+              </Link>
+              {weekly.after}
+            </p>
+          ) : null}
         </section>
       </div>
       <aside className="editorial-note">

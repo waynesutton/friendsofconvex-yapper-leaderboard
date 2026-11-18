@@ -8,7 +8,8 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import { ownerXUserIds, requireAdmin } from "./authz";
-import { parseXUser, requestX, requireAdminAction } from "./imports";
+import { requireAdminAction } from "./imports";
+import { parseXUser, requestX } from "./xApi";
 import { isRecord } from "./xSyncParsing";
 
 // Granted admins are capped so the list query stays bounded.

@@ -75,7 +75,7 @@ function ScanSettings({
         tone: "success",
         message: next.enabled
           ? `Mention scans run ${scheduleLabel(next.intervalHours)}.`
-          : "Mention scans are off. The queue stays as it is until you turn them back on.",
+          : "Automatic mention scans are paused. Scan now still works, and the queue stays as it is.",
       });
     } catch (error) {
       onFeedback({
@@ -91,7 +91,7 @@ function ScanSettings({
     <div className="board-column-settings queue-settings">
       <fieldset disabled={saving}>
         <legend>Automatic scans</legend>
-        <label title="Turn off to stop every X request for the mention queue. Queued people, Add to board, and Dismiss keep working.">
+        <label title="Turn off to stop automatic X requests for the mention queue. Scan now, Add to board, and Dismiss keep working.">
           <input
             type="checkbox"
             checked={enabled}
@@ -101,8 +101,8 @@ function ScanSettings({
         </label>
         <p className="queue-settings-hint">
           {enabled
-            ? "Off stops all X reads for this queue. Your queue and history stay."
-            : "Paused. No X requests until you turn this back on."}
+            ? "Off stops automatic X reads for this queue. Your queue and history stay."
+            : "Paused, the default. No automatic X requests; Scan now reads once when you want."}
         </p>
       </fieldset>
       <fieldset disabled={saving || !enabled}>
@@ -241,7 +241,9 @@ export function MentionQueuePanel() {
               {status === undefined
                 ? null
                 : !status.enabled
-                  ? "Scans are off. Turn them on below to read new mentions."
+                  ? status.lastError
+                    ? `Automatic scans are paused. Last error: ${status.lastError}`
+                    : "Automatic scans are paused. Press Scan now to read new mentions once, or turn them on below."
                   : status.lastError
                     ? status.lastError
                     : `Scans run ${scheduleLabel(status.intervalHours)} and only read posts written since the last scan. Next scan ${formatSyncTime(nextScanAt(status.lastScannedAt, status.intervalHours, openedAt))}.`}
@@ -250,14 +252,8 @@ export function MentionQueuePanel() {
           <button
             type="button"
             className="secondary-button"
-            disabled={
-              busy === "scan" || status?.xApiConfigured === false || status?.enabled === false
-            }
-            title={
-              status?.enabled === false
-                ? "Turn on automatic scans to read mentions"
-                : `Read new @${target} mentions from X right now`
-            }
+            disabled={busy === "scan" || status?.xApiConfigured === false}
+            title={`Read new @${target} mentions from X right now, even while automatic scans are paused`}
             onClick={() => void runScan()}
           >
             <ArrowClockwiseIcon aria-hidden="true" /> {busy === "scan" ? "Scanning" : "Scan now"}

@@ -17,9 +17,11 @@ import { Link } from "react-router-dom";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { BOARD_MAX } from "../../convex/boardLimits";
+import { estimatePassCost, formatUsd } from "../lib/xCost";
 import { matchesYapperSearch } from "../lib/yapperSearch";
 import { formatSyncTime } from "./formatters";
 import { ImportPanel } from "./ImportPanel";
+import { SyncSchedulePanel } from "./SyncSchedulePanel";
 
 type Feedback = { tone: "success" | "error" | "info"; message: string } | null;
 
@@ -432,6 +434,13 @@ export function AdminPanel() {
   // "why they are a legend" copy on their public page.
   const [legendDraftId, setLegendDraftId] = useState<Id<"profiles"> | null>(null);
   const [legendNote, setLegendNote] = useState("");
+  const [confirmRefreshAll, setConfirmRefreshAll] = useState(false);
+  // Live list price estimate of one full pass, shown before the admin
+  // confirms Refresh all boards and next to each schedule option.
+  const passCost = useMemo(
+    () => (profiles === undefined ? null : estimatePassCost(profiles)),
+    [profiles],
+  );
 
   async function submitHandle(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -584,21 +593,33 @@ export function AdminPanel() {
     }
   }
 
+  // A full pass costs real X money, so the button arms on the first click
+  // with the estimate and only runs on the second.
   async function syncEveryone() {
+    if (!confirmRefreshAll) {
+      setConfirmRefreshAll(true);
+      setFeedback({
+        tone: "info",
+        message: `Press Confirm to refresh every board and group now. This reads every active profile and their last 7 days of posts from X${passCost !== null ? `, about ${formatUsd(passCost)} at list prices` : ""}. Posts already read today are not billed twice.`,
+      });
+      return;
+    }
+    setConfirmRefreshAll(false);
     setBusy("all");
     setFeedback(null);
     try {
       const result = await refreshAll({});
+      const rateLimited = result.haltedReason !== null && /rate limit/i.test(result.haltedReason);
       setFeedback({
         tone: result.failed > 0 ? "info" : "success",
         message: result.missingKey
-          ? "Add X_BEARER_TOKEN to Convex before syncing."
+          ? "Add X_BEARER_TOKEN to Convex before refreshing."
           : result.haltedReason
-            ? `X sync stopped after ${result.processed} profile${result.processed === 1 ? "" : "s"}: ${result.haltedReason} Check the X developer console billing cycle cap. Everyone else keeps their last synced numbers${result.retryScheduled ? ", and the board retries in 2 hours" : ""}.`
-            : `Synced ${result.synced} of ${result.processed} active profiles${result.failed ? `; ${result.failed} need attention` : ""}.${result.remainderScheduled ? " The rest of the board is refreshing in the background." : ""}`,
+            ? `The refresh stopped after ${result.processed} profile${result.processed === 1 ? "" : "s"}: ${result.haltedReason}${rateLimited ? "" : " Check the X developer console billing cycle cap."} Everyone else keeps their last synced numbers${result.retryScheduled ? `, and the board retries in ${rateLimited ? "16 minutes" : "2 hours"}` : ""}.`
+            : `Refreshed ${result.synced} of ${result.processed} active profiles${result.failed ? `; ${result.failed} need attention` : ""}.${result.remainderScheduled ? " The rest of the board is refreshing in the background." : ""}`,
       });
     } catch (error) {
-      setFeedback({ tone: "error", message: error instanceof Error ? error.message : "Sync failed." });
+      setFeedback({ tone: "error", message: error instanceof Error ? error.message : "Refresh failed." });
     } finally {
       setBusy(null);
     }
@@ -612,7 +633,10 @@ export function AdminPanel() {
       await reviewMembership({ profileId, decision });
       setFeedback({
         tone: "success",
-        message: decision === "approved" ? "Join request approved." : "Join request declined.",
+        message:
+          decision === "approved"
+            ? "Join request approved. Their numbers are syncing now."
+            : "Join request declined.",
       });
     } catch (error) {
       setFeedback({ tone: "error", message: error instanceof Error ? error.message : "Review failed." });
@@ -679,7 +703,7 @@ export function AdminPanel() {
               <span>
                 <strong>Board sync</strong>
                 {syncHealth.haltedAt !== null
-                  ? `Stopped by X ${formatSyncTime(syncHealth.haltedAt)}: ${syncHealth.haltedReason ?? "request refused."} Retries every 2 hours, or press Sync everyone.`
+                  ? `Stopped by X ${formatSyncTime(syncHealth.haltedAt)}: ${syncHealth.haltedReason ?? "request refused."} Retries in ${syncHealth.haltedReason && /rate limit/i.test(syncHealth.haltedReason) ? "16 minutes" : "2 hours"}, or press Refresh all boards.`
                   : syncHealth.boardSyncedAt !== null
                     ? `Last full pass ${formatSyncTime(syncHealth.boardSyncedAt)}`
                     : "No full pass tracked yet"}
@@ -694,6 +718,8 @@ export function AdminPanel() {
       <ImportPanel xApiConfigured={Boolean(setup?.xApiConfigured)} />
 
       <BoardSettings />
+
+      <SyncSchedulePanel passCost={passCost} />
 
       {feedback ? (
         <div className={`feedback-message feedback-${feedback.tone}`} role="status" aria-live="polite">
@@ -745,10 +771,15 @@ export function AdminPanel() {
               type="button"
               className="secondary-button"
               disabled={!setup?.xApiConfigured || busy === "all" || !profiles?.some((profile) => profile.active)}
-              title="Re-pulls every active account's recent posts and rescans them for Convex mentions."
-              onClick={syncEveryone}
+              title="Refreshes the Yappers board, Convex mentions, and every group in one pass: re-pulls every active account's recent posts and rescans them for Convex mentions. Asks to confirm first."
+              onClick={() => void syncEveryone()}
             >
-              <ArrowClockwiseIcon aria-hidden="true" /> {busy === "all" ? "Syncing" : "Sync everyone"}
+              <ArrowClockwiseIcon aria-hidden="true" />{" "}
+              {busy === "all"
+                ? "Refreshing"
+                : confirmRefreshAll
+                  ? "Confirm refresh"
+                  : "Refresh all boards"}
             </button>
           </div>
         </div>

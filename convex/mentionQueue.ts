@@ -13,11 +13,12 @@ import {
   query,
 } from "./_generated/server";
 import { requireAdmin } from "./authz";
-import { parseXUser, requestX, requireAdminAction } from "./imports";
+import { requireAdminAction } from "./imports";
+import { parseXUser, requestX, X_API_ORIGIN } from "./xApi";
 import { upsertImportedProfile } from "./profiles";
-import { isRecord, isSpendCapError } from "./xSyncParsing";
+import { readAutomation, writeAutomation } from "./xAutomation";
+import { isHaltError, isRecord, truncateText } from "./xSyncParsing";
 
-const X_API_ORIGIN = "https://api.x.com";
 const STATE_KEY = "convex";
 // Override with MENTION_TARGET_HANDLE on a fork that tracks another account.
 const DEFAULT_TARGET_HANDLE = "convex";
@@ -194,10 +195,7 @@ export function parseMentionPage(
     posts.push({
       postId: id,
       authorXUserId: authorId,
-      text: (typeof item.text === "string" ? item.text : "").slice(
-        0,
-        POST_TEXT_LIMIT,
-      ),
+      text: truncateText(typeof item.text === "string" ? item.text : "", POST_TEXT_LIMIT),
       url: `https://x.com/${author.handle}/status/${id}`,
       postedAt: Number.isFinite(createdAt) ? createdAt : 0,
     });
@@ -235,14 +233,14 @@ export const getScanState = internalQuery({
       .query("mentionScanState")
       .withIndex("by_key", (q) => q.eq("key", STATE_KEY))
       .unique();
-    if (!state) return null;
+    const { mentionScan } = await readAutomation(ctx);
     return {
-      targetHandle: state.targetHandle,
-      targetXUserId: state.targetXUserId,
-      sinceId: state.sinceId,
-      lastScannedAt: state.lastScannedAt,
-      enabled: state.enabled ?? true,
-      intervalHours: state.intervalHours ?? DEFAULT_INTERVAL_HOURS,
+      targetHandle: state?.targetHandle ?? targetHandle(),
+      targetXUserId: state?.targetXUserId ?? null,
+      sinceId: state?.sinceId ?? null,
+      lastScannedAt: state?.lastScannedAt ?? null,
+      enabled: mentionScan,
+      intervalHours: state?.intervalHours ?? DEFAULT_INTERVAL_HOURS,
     };
   },
 });
@@ -422,8 +420,8 @@ async function resolveTargetId(handle: string, token: string): Promise<string> {
   return user.id;
 }
 
-// `force` is the Scan now button: it skips the schedule check but still
-// respects the admin off switch.
+// `force` is the Scan now button: it skips the schedule check and the
+// automatic scan switch, so admins keep manual control while scans are paused.
 async function scanImpl(ctx: ActionCtx, force: boolean): Promise<ScanResult> {
   const handle = targetHandle();
   const token = process.env.X_BEARER_TOKEN;
@@ -431,13 +429,13 @@ async function scanImpl(ctx: ActionCtx, force: boolean): Promise<ScanResult> {
     internal.mentionQueue.getScanState,
     {},
   );
-  if (state && !state.enabled) {
+  if (!force && state && !state.enabled) {
     return {
       status: "disabled",
       pages: 0,
       postsRead: 0,
       newPosts: 0,
-      message: "Mention scans are turned off. Turn them on in Automatic scans.",
+      message: "Automatic mention scans are paused.",
     };
   }
   if (
@@ -512,7 +510,7 @@ async function scanImpl(ctx: ActionCtx, force: boolean): Promise<ScanResult> {
     return { status: "ok", pages, postsRead, newPosts, message: null };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Mention scan failed.";
-    if (isSpendCapError(message)) {
+    if (isHaltError(message)) {
       console.warn(`Mention scan stopped: ${message}`);
     }
     await ctx.runMutation(internal.mentionQueue.saveScanState, {
@@ -550,6 +548,7 @@ export const setScanSettings = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
+    await writeAutomation(ctx, { mentionScan: args.enabled });
     const now = Date.now();
     const state = await ctx.db
       .query("mentionScanState")
@@ -557,7 +556,6 @@ export const setScanSettings = mutation({
       .unique();
     if (state) {
       await ctx.db.patch("mentionScanState", state._id, {
-        enabled: args.enabled,
         intervalHours: args.intervalHours,
         updatedAt: now,
       });
@@ -571,7 +569,6 @@ export const setScanSettings = mutation({
       firstScannedAt: null,
       lastScannedAt: null,
       lastError: null,
-      enabled: args.enabled,
       intervalHours: args.intervalHours,
       updatedAt: now,
     });
@@ -724,7 +721,7 @@ export const getScanStatus = query({
       lastError: state?.lastError ?? null,
       queuedCount: queued.length,
       queuedCountCapped: queued.length === QUEUE_COUNT_CAP,
-      enabled: state?.enabled ?? true,
+      enabled: (await readAutomation(ctx)).mentionScan,
       intervalHours: state?.intervalHours ?? DEFAULT_INTERVAL_HOURS,
     };
   },

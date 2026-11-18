@@ -225,8 +225,9 @@ export default defineSchema({
     firstScannedAt: v.union(v.number(), v.null()),
     lastScannedAt: v.union(v.number(), v.null()),
     lastError: v.union(v.string(), v.null()),
-    // Admin settings. Missing `enabled` means on; missing `intervalHours`
-    // means 6, the recommended schedule.
+    // Admin settings. Missing `intervalHours` means 6, the recommended
+    // schedule. `enabled` is legacy and no longer read; the on/off switch
+    // lives in xAutomationSettings.mentionScan.
     enabled: v.optional(v.boolean()),
     intervalHours: v.optional(
       v.union(v.literal(1), v.literal(4), v.literal(6)),
@@ -246,6 +247,16 @@ export default defineSchema({
     haltedAt: v.union(v.number(), v.null()),
     haltedReason: v.union(v.string(), v.null()),
     retryCount: v.number(),
+    updatedAt: v.number(),
+  }).index("by_key", ["key"]),
+
+  // Singleton (key "x") for automatic X usage. A missing doc means the board
+  // refreshes weekly and mention scans are paused, so a fresh deploy reads
+  // as little from X as possible until an admin opts in.
+  xAutomationSettings: defineTable({
+    key: v.string(),
+    boardSync: v.union(v.literal("weekly"), v.literal("daily"), v.literal("off")),
+    mentionScan: v.boolean(),
     updatedAt: v.number(),
   }).index("by_key", ["key"]),
 

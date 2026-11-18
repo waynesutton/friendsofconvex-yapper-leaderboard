@@ -2,6 +2,9 @@
 
 ## To Do
 
+- [ ] Stop dev X reads: `npx convex env remove X_BEARER_TOKEN` (dev is the default target; no `--prod`). Optional first: one Scan now on dev `/admin/queue` to prove the emoji text fix on live data (at most about $4).
+- [ ] Deploy weekly X sync and usage savings: `npx convex deploy`, then `npm run deploy -- --skip-convex`. Prod gets no settings row, so it starts on Weekly with mention scans paused. Confirm `/admin` shows Refresh schedule on Weekly and the home hero reads "Fridays at 2:00 PM Pacific". First automatic pass: Fri, Nov 20 at 2:00 PM Pacific.
+
 - [ ] Deploy the weekly top 10 to production: `npx convex deploy`, then `npm run deploy -- --skip-convex`. Then seed last week by hand with `npx convex run weeklyTops:captureWeek '{"day":"2026-10-23"}' --prod` if Oct 23 is still a saved day on prod (the 7 day prune drops it on Oct 31), or press Capture week on friendsofconvex.dev/admin/weekly for any saved day. From then on every Friday sync freezes the week on its own.
 - [ ] Signed in check of `/admin/weekly` on dev: Capture again on Fri, Oct 23, Copy all posts, Make video opens the Share video page with that week's snapshot, Render video, Attach, then the card shows Video attached. Do not post to X while testing.
 - [ ] First real Friday (Oct 30): after the 8:17 AM PT sync, confirm `/weekly` lists Oct 30 as Latest with every visible board, and post one board from `/admin/weekly` to check the X card preview.
@@ -28,6 +31,14 @@
 - [ ] Render in Safari 26 on a Mac and confirm the file plays; older Safari should show "Video needs Chrome or Safari 26 or newer".
 - [ ] iPhone: Share video opens the share sheet with the MP4 and X is in it.
 - [ ] Paste a `/b/<id>` link with a video into iMessage and Discord and check it plays inline. Discord may want `og:type=video.other` (speculative, not changed).
+
+## Completed — 2026-11-18 06:52 UTC (hero summary clears the racing stripes)
+
+- [x] The `.editorial-hero` summary paragraph (Weekly and About) sat on the stripes' upper band at the bottom right. It now keeps 150px clear on desktop (140px art) and 86px on phones (76px art), with `max-width: 46ch` and `text-wrap: pretty`. `src/globals.css`. Verified: measured in the browser at 1280px (3 lines, 150px gap) and 390px (4 lines, 86px gap); `npm run build` passes.
+
+## Completed — 2026-11-18 06:40 UTC (weekly X sync and usage savings)
+
+- [x] The board refreshes on Fridays at 2:00 PM Pacific by default (moved from 1:17 PM on review), with an admin Weekly, Daily, Paused switch on `/admin` that shows a 30 day cost for each. An hourly cron calls `xAutomation.boardSyncTick`, which reads `xAutomationSettings` and makes zero X calls unless a pass is due. Mention scans are paused by default; Scan now still works. Refresh all boards asks to confirm with a cost estimate. Sync batches resolve users in one `GET /2/users` call by stored X id, rate limits halt and retry in 16 minutes, post text is cut by code point, and approved join requests sync right away. Public copy (home hero, kicker, tooltip, notices, About 04, 05, 07, 08, Weekly) comes from `src/lib/scheduleCopy.ts` with no admin details. README has a new X usage and schedule section. `npm run check` passes (128 tests), `npx convex dev --once` succeeds, and home, About, and Weekly were checked in the browser on Weekly mode. PRD: prds/weekly-sync-and-x-savings.md.
 
 ## Completed — 2026-10-26 18:13 UTC (weekly top 10 for every board)
 

@@ -8,9 +8,11 @@ import { internalMutation, internalQuery, type QueryCtx } from "./_generated/ser
 // when every active profile has been attempted.
 
 const KEY = "board";
-// A halted pass retries every 2 hours, at most 6 times (12 hours). While X
-// still refuses, each retry costs a single request before halting again.
+// A pass halted by the spend cap retries every 2 hours, at most 6 times (12
+// hours). While X still refuses, each retry costs a single request before
+// halting again. A rate limit halt waits out one 15 minute X window instead.
 export const HALT_RETRY_DELAY_MS = 2 * 60 * 60 * 1000;
+export const RATE_LIMIT_RETRY_DELAY_MS = 16 * 60 * 1000;
 export const MAX_HALT_RETRIES = 6;
 
 export async function readSyncRun(ctx: QueryCtx): Promise<Doc<"syncRuns"> | null> {

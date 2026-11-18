@@ -3,8 +3,9 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { action, type ActionCtx } from "./_generated/server";
 import { importEntryValidator } from "./validators";
+import { parseXUser, requestX, X_API_ORIGIN, type XUser } from "./xApi";
+import { isRecord, numberOrZero } from "./xSyncParsing";
 
-const X_API_ORIGIN = "https://api.x.com";
 const HANDLE_PATTERN = /^[A-Za-z0-9_]{1,15}$/;
 const MAX_IMPORT_SIZE = 100;
 
@@ -26,70 +27,6 @@ type ImportEntry = {
   status: ImportStatus;
   message: string | null;
 };
-
-export type XUser = {
-  id: string;
-  username: string;
-  name: string;
-  description: string | null;
-  profileImageUrl: string | null;
-  followerCount: number;
-};
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-function stringOrNull(value: unknown): string | null {
-  return typeof value === "string" ? value : null;
-}
-
-function numberOrZero(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
-
-function xError(payload: unknown, fallback: string): string {
-  if (!isRecord(payload)) return fallback;
-  if (typeof payload.detail === "string") return payload.detail;
-  if (typeof payload.title === "string") return payload.title;
-  if (Array.isArray(payload.errors) && isRecord(payload.errors[0])) {
-    const error = payload.errors[0];
-    if (typeof error.detail === "string") return error.detail;
-    if (typeof error.message === "string") return error.message;
-  }
-  return fallback;
-}
-
-export async function requestX(url: URL, token: string): Promise<unknown> {
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    throw new Error(xError(payload, `X API request failed (${response.status}).`));
-  }
-  return payload;
-}
-
-export function parseXUser(value: unknown): XUser | null {
-  if (!isRecord(value)) return null;
-  if (
-    typeof value.id !== "string" ||
-    typeof value.username !== "string" ||
-    typeof value.name !== "string"
-  ) {
-    return null;
-  }
-  const metrics = isRecord(value.public_metrics) ? value.public_metrics : {};
-  return {
-    id: value.id,
-    username: value.username,
-    name: value.name,
-    description: stringOrNull(value.description),
-    profileImageUrl: stringOrNull(value.profile_image_url),
-    followerCount: numberOrZero(metrics.followers_count),
-  };
-}
 
 function entryForUser(user: XUser, input = `@${user.username}`): ImportEntry {
   return {

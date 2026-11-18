@@ -4,7 +4,7 @@ A people only, seven day X leaderboard for the Friends of Convex community. Post
 
 ![Friends of Convex Yapper Leaderboard](public/og-friends-of-convex.png)
 
-Live at [friendsofconvex.dev](https://friendsofconvex.dev). Everything on the board updates in realtime through [Convex](https://convex.dev), so when the daily sync runs, every open browser tab watches the ranks shuffle at the same moment.
+Live at [friendsofconvex.dev](https://friendsofconvex.dev). Everything on the board updates in realtime through [Convex](https://convex.dev), so when the board refreshes, every open browser tab watches the ranks shuffle at the same moment.
 
 ## What it does
 
@@ -17,12 +17,12 @@ The board tracks public X activity for an approved list of people over a rolling
 - Site branding settings: change the site title, community name, board name, header title, and logo from `/admin/settings` in one pass. Forks can retitle everything without touching code
 - Sign in with X to request a spot; admins approve or reject from a review queue
 - Bulk imports from pasted handles or a public X List
-- A daily cron at 8:17 AM Pacific that refreshes every active profile in batches, so boards past 100 people never skip anyone
+- An automatic refresh every Friday at 2:00 PM Pacific that reads every active profile in batches, so boards past 100 people never skip anyone. Admins can switch it to daily at 8:00 AM Pacific or pause it, and the public copy follows the active schedule
 - Admin controlled board columns, custom rank badges, permanent remove, and an optional Slack digest
 - Gift studio: Fourthwall gift links to yappers over X DM, with consent first delivery, product shelf, Dispatches log (archive / restore / bulk delete / CSV), batch DM send, and 7 day link expiry with a live countdown
 - Gift lab: mint named Fourthwall gift links for people who are not on the board (full name greeting, optional 7 day expiry, no X handle and no public share card)
 - Personalized share cards rendered as a 1200 by 630 PNG on the backend
-- Weekly top 10: every Friday sync freezes each public board's top 10 as a permanent snapshot with a two column card. Browse past weeks at `/weekly`, and post, copy, or turn each board into a video from `/admin/weekly`
+- Weekly top 10: the Friday refresh freezes each public board's top 10 as a permanent snapshot with a two column card. Browse past weeks at `/weekly`, and post, copy, or turn each board into a video from `/admin/weekly`
 - Two themes, live `llms.txt` / `sitemap.md` / `sitemap.xml` / `robots.txt` that rebuild whenever the board changes, and OpenGraph cards for sharing
 
 ## The stack
@@ -151,7 +151,7 @@ Useful scripts:
 | Command | What it does |
 | --- | --- |
 | `npm run auth:keys` | Generates the Convex Auth JWT key pair |
-| `npm run test` | Runs the vitest suite: sync target paging and metric parsing |
+| `npm run test` | Runs the vitest suite: sync target paging, metric parsing, the refresh schedule, and the public schedule copy guard |
 | `npm run check` | Lint, typecheck, test, and build in one pass |
 | `npm run deploy` | Deploys the frontend and backend together to Convex static hosting |
 
@@ -159,7 +159,8 @@ Useful scripts:
 
 | Path | What it is for |
 | --- | --- |
-| `/admin` | Board ops: add / archive / remove handles, imports, column and badge settings, the Convex mentions tab toggle |
+| `/admin` | Board ops: add / archive / remove handles, imports, column and badge settings, the Convex mentions tab toggle, the refresh schedule, and Refresh all boards |
+| `/admin/queue` | Mention queue: people who mention @convex often, with Scan now and the automatic scan switch (paused by default) |
 | `/admin/groups` | Custom groups: create, rename, reorder, show or hide, internal admin only boards, member management, X List import |
 | `/admin/settings` | Site branding: title, community name, board name, header title, logo, reset to defaults |
 | `/admin/team` | Admins: search the board or look up any X handle to grant admin access, remove granted admins. `ADMIN_X_USER_IDS` owners stay locked |
@@ -167,6 +168,31 @@ Useful scripts:
 | `/admin/gift-lab` | Gift lab: named links for people off the board |
 | `/admin/gifts/guide` | Plain language Gift studio walkthrough |
 | `/admin/docs` | How admin access works and what each surface does |
+
+## X usage and schedule
+
+X bills pay per use. A full pass reads every active profile once and every post in their last 7 days once. At list prices that is $0.005 per post and $0.010 per user, so a board of about 300 people posting about 14,000 times a week costs roughly $75 a pass. X does not bill the same post twice in one UTC day.
+
+| Setting | Default | Where |
+| --- | --- | --- |
+| Automatic refresh | Weekly, Fridays at 2:00 PM Pacific | `/admin` Refresh schedule: Weekly, Daily (8:00 AM Pacific), or Paused |
+| Mention scans | Paused | `/admin/queue` Automatic scans |
+| Manual full pass | Asks to confirm with a cost estimate | `/admin` Refresh all boards |
+
+How it works:
+
+- Convex cron strings are UTC only, so one hourly cron (`0 * * * *`) calls `xAutomation.boardSyncTick`. The tick reads the setting from the `xAutomationSettings` table and checks Pacific time itself, so the slot holds through daylight saving changes. Ticks that are not due make zero X requests
+- A fresh deployment has no settings row, which means weekly refresh and paused mention scans. Nothing reads from X more than once a week until an admin opts in
+- Each batch of 25 profiles resolves users in one `GET /2/users` call by stored X id, so renamed handles heal on their own. A 429 waits once if the window resets within 90 seconds, otherwise the pass halts and retries in 16 minutes. A spend cap halt retries every 2 hours, up to 6 times
+- Approving a join request or adding someone from the mention queue syncs that one person right away
+- Schedule wording lives in `convex/syncSchedule.ts` and `src/lib/scheduleCopy.ts`, so the cron, the admin panel, and the public pages never disagree
+
+To keep a dev deployment from reading X at all, remove its token. This targets your dev deployment by default; do not add `--prod`:
+
+```bash
+npx convex env remove X_BEARER_TOKEN
+npx convex env list --names-only
+```
 
 ## Custom groups
 
@@ -179,7 +205,7 @@ How the pills behave:
 - Every pill has its own link: `/?board=slug`. The slug comes from the group name and updates when you rename the group
 - One person can sit in several groups; removing someone from a group never removes them from the main board
 - Mark a board internal and only signed in admins see its pill (with a lock icon). Everyone else is blocked server side, and internal boards stay out of `llms.txt` and the sitemaps. Good for an internal team board
-- Handles imported through a group that are not on the board yet are added to it, approved and active, and picked up by the next metrics sync
+- Handles imported through a group that are not on the board yet are added to it, approved and active, and picked up by the next scheduled refresh or a group Rescan
 - Visible groups with members appear automatically in the live `llms.txt`, `sitemap.md`, and `sitemap.xml`
 
 ## Fork this board
